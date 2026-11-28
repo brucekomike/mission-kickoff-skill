@@ -1,26 +1,29 @@
 ---
 name: mission-kickoff
 description: >-
-  Kick-start a mission with a four-step bootstrap: (1) check the docs of record,
+  Kick-start a mission with a five-step bootstrap: (1) check the docs of record,
   (2) check workspace/git state, (3) find current goals and priorities,
-  (4) propose and assign tasks to supervised workers. Use when the user says
-  "kick off a mission", "start a mission", "mission kickoff", "bootstrap this
-  work", "what should we work on next", or begins a multi-step task and wants the
-  current state and a task plan before doing anything.
+  (4) create the approved task list in this session and assign it to supervised
+  workers, (5) recycle those worker instances when the tasks are done. Use when
+  the user says "kick off a mission", "start a mission", "mission kickoff",
+  "bootstrap this work", "what should we work on next", or begins a multi-step
+  task and wants the current state and a task plan before doing anything.
 compatibility: >-
   Workspace-agnostic and multi-workspace: each workspace declares itself with a
   .config/.mission-kickoff.sh at its root, resolved from the current directory, so
   nothing here is tied to one project (see Step 0). Needs git and bash; the
-  optional step-4 dispatch needs a worker CLI such as orca-ide, and the optional
-  board lookup in step 3 needs a task-board client such as the deck skill.
-  Read-only until the user approves task dispatch.
+  optional step-4 dispatch and step-5 cleanup need a worker CLI such as orca-ide,
+  and the optional board lookup in step 3 needs a task-board client such as the
+  deck skill. Read-only until the user approves the task plan.
 ---
 
 # Mission kickoff
 
 A repeatable bootstrap to run **before most missions**. Gather state, surface the
-current priority, then propose a task assignment. Steps 1–3 are read-only; step 4
-only launches workers **after the user approves the plan**.
+current priority, then propose a task assignment, run it in this session's task
+list, and close the workers when it lands. Steps 1–3 are read-only; step 4 only
+launches workers **after the user approves the plan**, and step 5 only shuts down
+what step 4 started.
 
 Resolve `<skill-dir>` from the path this `SKILL.md` was loaded from; do not assume
 the current working directory.
@@ -135,13 +138,47 @@ Decompose the mission into **independent** tasks. Present a short plan to the us
 (task → target repo/worktree → agent → expected outcome) and **get approval before
 launching anything**. Dispatch is a shared-state action.
 
-On approval, use the supervised-worker pattern of your worker CLI (`ORCA` =
-`$MK_ORCA`):
+Below, `ORCA` means the worker CLI from the profile (`$MK_ORCA`, e.g. `orca-ide`);
+steps 4 and 5 are the only places this skill touches shared state.
+
+### 4a — Create the task list in this (master) session first
+
+Write the approved plan down as orchestration tasks **before** starting any worker,
+so the list is the mission's durable record instead of something held only in your
+own prose. `run-create` binds a Run to the calling session, and every later
+`task-create` / `task-list` is scoped to it automatically (output reports
+`"scope":{"run":…,"source":"bound"}`):
 
 ```bash
-ORCA orchestration worker-start --spec "<task brief + guardrails>" \
-  --worktree current --agent "$MK_AGENT"
+ORCA orchestration run-create --objective "<the outcome this mission reaches>"
+ORCA orchestration task-create --task-title "<short title>" --spec-file <absolute/brief.md>
+ORCA orchestration task-create --task-title "<dependent title>" --spec "<brief>" \
+  --deps '["<task_id>"]'
+ORCA orchestration task-list --brief          # id, status, title, deps
+ORCA orchestration task-list --ready --brief   # only what may be dispatched now
 ```
+
+A task's `--spec` **is** the brief the worker receives, so write it as one: the
+guardrail block below, plus the completion command. `--parent` groups tasks into a
+graph and `--deps` gates them — a dependent stays `pending` until every dependency
+is `completed`, then flips to `ready` by itself, so `--ready` is the only scheduler a
+DAG needs. Statuses are `pending · ready · dispatched · completed · failed · blocked`.
+
+If this session already has a Run (`run-current` names one), reuse it. Passing
+`--spec` to `worker-start` with no bound Run silently creates a new one, which is how
+a mission ends up scattered across namespaces nobody can list.
+
+### 4b — Start workers bound to those tasks
+
+```bash
+ORCA orchestration worker-start --task <task_id> --worktree current --agent "$MK_AGENT"
+```
+
+Prefer `--task` to `--spec`: binding a pre-created task hands the spec over as a
+worker preamble and the task moves to `status=dispatched` with an `assignee`
+terminal, whereas `--spec` can start a terminal that never received its brief (see
+the first gotcha below). Keep `--spec` for the case where you deliberately have no
+task list.
 
 - Prefer the owner's chosen agent (`MK_AGENT`). Add `--model` only if the user named
   one.
@@ -233,9 +270,67 @@ live-system logins without explicit owner approval in the brief; work only in th
 assigned worktree; capture real exit codes (`cmd >log 2>&1; echo EXIT=$?`) and verify
 against git/disk before claiming done — a piped log is not proof.
 
+## Step 5 — Recycle the dispatched instances when the tasks are done
+
+A finished worker **keeps its terminal open**, and the ledger says so separately
+from the plan: `worker-list` reports terminal state apart from task status, because
+"a completed Task can still own a live terminal". Close the instances once the
+mission's tasks have all settled — otherwise every kickoff leaves live agents plus
+their helpers running.
+
+Order matters, since recycling destroys the transcript. Collect, then close:
+
+```bash
+# 1. take the results in first
+ORCA orchestration worker-read --dispatch <id>          # or the report path the brief named
+ORCA orchestration task-update --id <task_id> --status completed --result "<one-line outcome>"
+
+# 2. see what still holds a terminal
+ORCA orchestration worker-list --terminal-state reclaimable --json
+
+# 3. settled workers — release just that worker's coordinator-owned terminal
+ORCA orchestration worker-release --dispatch <id>
+
+# 4. stragglers you are abandoning — unreported, or no longer wanted
+ORCA orchestration worker-stop --dispatch <id>
+ORCA orchestration task-update --id <task_id> --status failed --result cancelled
+```
+
+The contract between the two commands, measured:
+
+- `worker-release` on a running worker **refuses**:
+  `dispatch_inactive: … only a settled worker can release. Use worker-stop to cancel
+  an active worker.` So release = finished, stop = fenced.
+- `worker-stop` returns `state: stopped` with `processAction: closed_agent_terminal`
+  and kills the pty; it also stops every helper that worker started, and never
+  deletes the worktree, the setup terminal or configured tabs. Do **not** also run
+  `terminal close` on the same handle.
+- After a `worker-stop`, a later `worker-release` is a no-op (`processAction: none`)
+  and reports `archive: terminal [unavailable]`. Read anything you need **before**
+  stopping.
+- `worker-release` is idempotent (`already_released`). On a runtime advertising
+  `orchestration.worker-auto-release.v1`, an accepted `worker_done` already schedules
+  that release roughly two minutes later (`autoReleaseAt` in `worker-show` /
+  `worker-list`), so an explicit call is for closing sooner or undoing a
+  `--keep-open`; check `worker-list` instead of assuming either way. Leave anything
+  the user kept open alone.
+- Cancelling a task has a fixed order: stop or abandon its worker **first**, then
+  `--status failed --result cancelled`. A later `worker-start --retry-of <id>` reopens it.
+- Do **not** tidy a finished mission with `orchestration reset --tasks`: it takes no
+  `--run` filter, so it clears every task in scope including other sessions'. Cancel
+  tasks individually.
+
+Finish by proving the recycle happened — `worker-list --terminal-state reclaimable`
+empty and no row with `liveness: live` — and report how many instances you closed.
+
 ## Output
 
 End with a concise **kickoff brief**: docs state (verified), workspace state
 (dirty/unpushed highlights), the current goal/priority and its blockers, and the
-approved task assignment (worker handles + expected outcomes). If nothing is
-actionable, say so and stop rather than inventing work.
+approved task assignment — the Run id, each task id with its status and expected
+outcome, and the worker handles. If nothing is actionable, say so and stop rather
+than inventing work.
+
+When the mission closes, the brief also states the task list's final statuses and
+how many worker instances were released or stopped, with `worker-list` as the
+evidence rather than the intent.

@@ -4,7 +4,7 @@ Portable [Agent Skills](https://agentskills.io) package that gives an agent CLI
 (Qwen Code, Claude Code, OpenCode, Qoder, ...) a repeatable **bootstrap
 procedure** to run before starting a mission.
 
-Unlike most skills this one ships no API client. It is a disciplined four-step
+Unlike most skills this one ships no API client. It is a disciplined five-step
 checklist that stops an agent from guessing its way into work:
 
 1. **Check the documents** — read the docs of record, then *verify* their status
@@ -13,11 +13,15 @@ checklist that stops an agent from guessing its way into work:
    are dirty, which branch each is on, and what has unpushed commits.
 3. **Find current goals** — cross-reference goal files, todo lists and the task
    board to establish the single most important outcome and its blockers.
-4. **Assign tasks** — decompose into independent tasks, present a plan, and
-   dispatch supervised workers **only after the owner approves**.
+4. **Assign tasks** — decompose into tasks, present a plan, write the approved plan
+   into this session's orchestration task list, and dispatch a supervised worker
+   per task **only after the owner approves**.
+5. **Recycle the workers** — when every task has settled, collect the results and
+   close the worker instances, which otherwise keep their terminals open.
 
-Steps 1–3 are strictly read-only. Step 4 is a shared-state action and is gated on
-explicit approval.
+Steps 1–3 are strictly read-only. Steps 4 and 5 are shared-state actions: dispatch
+is gated on explicit approval, and cleanup only touches terminals that step 4
+started.
 
 ## Workspace-agnostic by design
 

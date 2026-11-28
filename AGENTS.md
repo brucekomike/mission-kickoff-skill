@@ -1,8 +1,9 @@
 # mission-kickoff-skill
 
-This repository provides a portable Agent Skill (`mission-kickoff`): a four-step
+This repository provides a portable Agent Skill (`mission-kickoff`): a five-step
 bootstrap procedure an agent runs before starting a mission — check docs, check
-workspaces, find current goals, assign tasks. The canonical skill directory is
+workspaces, find current goals, assign tasks from a task list held in the master
+session, recycle the worker instances afterwards. The canonical skill directory is
 `.agents/skills/mission-kickoff/`; `~/.claude/skills` and `~/.qwen/skills` are
 compatibility symlinks created by `install.sh`.
 
@@ -44,7 +45,12 @@ invent a plausible path to fill a gap; with no profile at all it asks the owner.
 
 - **Steps 1–3 stay read-only.** Never add a write, commit, push or dispatch to
   them. That boundary is the skill's main safety property.
-- **Step 4 stays gated.** Dispatch only after the owner approves a presented plan.
+- **Step 4 stays gated.** Dispatch only after the owner approves a presented plan,
+  and the approved plan is what gets written into the task list — not a list
+  invented after the fact.
+- **Step 5 closes only what step 4 opened.** Release settled workers, stop
+  stragglers, and never delete a worktree or a terminal the user kept open.
+  `orchestration reset --tasks` is not a cleanup tool: it has no `--run` scope.
 - **`SKILL.md` must stay self-contained.** Resolve `<skill-dir>` from the path the
   file was loaded from; never assume the agent's cwd. Invoke bundled scripts by
   absolute path.
@@ -59,10 +65,27 @@ invent a plausible path to fill a gap; with no profile at all it asks the owner.
   explicit owner approval in the brief; work only in the assigned worktree; capture
   real exit codes and verify against git/disk before claiming done.
 
-## Orca behaviours encoded in step 4 (measured, not guessed)
+## Orca behaviours encoded in steps 4–5 (measured, not guessed)
 
 These are the reasons the gotcha section reads the way it does — keep them:
 
+- A **task list is per-Run and auto-scoped**: `run-create` binds the calling session,
+  and `task-list` then reports `"scope":{"run":…,"source":"bound"}` with no flag
+  needed. `--deps` gates for real — a dependent stays `pending` until its
+  dependencies are `completed`, then becomes `ready` unattended, so
+  `task-list --ready` is a sufficient scheduler. Verified 2026-11-23.
+- **`worker-start --task <id>` binds a worker to an existing task** without creating
+  a second one, moves the task to `status=dispatched` with an `assignee` terminal,
+  and joins the bound Run (`runCreated` absent). Delivery worked as observed
+  (`outcome=in_progress`, `liveness=live`) where the `--spec` form below has been
+  seen not to deliver.
+- **Recycling has a hard order.** `worker-release` refuses an active dispatch
+  (`dispatch_inactive: … only a settled worker can release`) and `worker-stop` is the
+  fence for a running one (`state=stopped`, `processAction=closed_agent_terminal`,
+  pty killed, helpers stopped, worktree untouched). After a stop, a later release is
+  a no-op reporting `archive: terminal [unavailable]` — so the transcript must be
+  read *before* closing. Cancelling a task is `worker-stop` then
+  `task-update --status failed --result cancelled`. Verified 2026-11-23.
 - A launch succeeding does **not** prove the brief was delivered — reproduced with
   both `--spec` and `--spec-file`. The `worker-start` receipt has **no**
   delivery-outcome field (keys: `dispatchId`, `taskId`, `runId`, `runCreated`,
