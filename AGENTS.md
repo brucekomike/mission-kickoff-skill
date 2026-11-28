@@ -1,16 +1,18 @@
 # mission-kickoff-skill
 
-This repository provides a portable Agent Skill (`mission-kickoff`): a five-step
+This repository provides a portable Agent Skill (`mission-kickoff`): a six-step
 bootstrap procedure an agent runs before starting a mission — check docs, check
 workspaces, find current goals, assign tasks from a task list held in the master
-session, recycle the worker instances afterwards. The canonical skill directory is
+session, merge finished worker branches according to `MK_MERGE`, then recycle the
+worker instances. The canonical skill directory is
 `.agents/skills/mission-kickoff/`; `~/.claude/skills` and `~/.qwen/skills` are
 compatibility symlinks created by `install.sh`.
 
 ## What this skill is
 
-A **procedure**, not an API client. It ships two helpers (`profile.sh` resolves the
-workspace profile, `scan-workspace.sh` surveys git state), one instruction file
+A **procedure**, not an API client. It ships three helpers (`profile.sh` resolves the
+workspace profile, `scan-workspace.sh` surveys git state, `merge.sh` merges finished worker
+branches under the `MK_MERGE` toggle), one instruction file
 (`SKILL.md`) and one profile template (`config.sh.example`). It holds no
 credentials and has no network client of its own.
 
@@ -36,7 +38,7 @@ invent a plausible path to fill a gap; with no profile at all it asks the owner.
 ## Runtime requirements
 
 - Bash 4+, `git`, `find`
-- `MK_ORCA` (e.g. `orca-ide`) only for step 4 dispatch. On Linux that is
+- `MK_ORCA` (e.g. `orca-ide`) for step 4 dispatch and step 6 cleanup. On Linux that is
   `orca-ide`, never bare `orca` outside an Orca-managed terminal — bare `orca`
   resolves to a shim here and to the GNOME screen reader elsewhere.
 - A task-board client only if the profile sets `MK_TASK_BOARD_CMD`.
@@ -48,7 +50,7 @@ invent a plausible path to fill a gap; with no profile at all it asks the owner.
 - **Step 4 stays gated.** Dispatch only after the owner approves a presented plan,
   and the approved plan is what gets written into the task list — not a list
   invented after the fact.
-- **Step 5 closes only what step 4 opened.** Release settled workers, stop
+- **Step 6 closes only what step 4 opened.** Release settled workers, stop
   stragglers, and never delete a worktree or a terminal the user kept open.
   `orchestration reset --tasks` is not a cleanup tool: it has no `--run` scope.
 - **`SKILL.md` must stay self-contained.** Resolve `<skill-dir>` from the path the
@@ -57,15 +59,23 @@ invent a plausible path to fill a gap; with no profile at all it asks the owner.
 - **"Verify, don't trust" is load-bearing**, not decoration: doc status claims are
   hypotheses until checked against `git log` / disk — including the paths the
   profile names, which drift when repos move.
+- **Step 5 stays gated by `MK_MERGE`.** `ask` (the default, and the fallback for unset or
+  invalid values) must never merge without the user's yes; `merge.sh` enforces it with
+  `--approved`. Do not add pushing, branch deletion, force or history rewriting to it.
+- **`MK_MERGE` is independent of the push skill.** Do not read, set or imply
+  `<root>/.config/.push.sh` from here, and do not make either setting depend on the other.
+  The only coupling allowed is the instruction to run the push skill's own `push.sh decide`
+  after a merge.
 - Keep the guardrail block in every worker brief: no force-push; no secrets in
   output or commits; verify `git remote get-url origin` is the real remote
   immediately before pushing (never a proxy-substituted URL); unsigned Conventional
-  Commits, no co-author trailer; no commits to the protected branch, no merges, no
-  merge request unless asked; no production writes or live-system logins without
-  explicit owner approval in the brief; work only in the assigned worktree; capture
-  real exit codes and verify against git/disk before claiming done.
+  Commits, no co-author trailer; no commits to the protected branch, no worker-side
+  merges (the coordinator merges, per `MK_MERGE`), no merge request unless asked; no
+  production writes or live-system logins without explicit owner approval in the brief;
+  work only in the assigned worktree; capture real exit codes and verify against git/disk
+  before claiming done.
 
-## Orca behaviours encoded in steps 4–5 (measured, not guessed)
+## Orca behaviours encoded in steps 4–6 (measured, not guessed)
 
 These are the reasons the gotcha section reads the way it does — keep them:
 
@@ -143,6 +153,18 @@ These are the reasons the gotcha section reads the way it does — keep them:
   would make a missing profile look like a successful one.
 - Read-only: it never writes, creates, or executes a profile command.
 
+## merge.sh notes
+
+- Resolves the profile from the **repo being merged** (`--repo`), not from where it was
+  launched: it `cd`s into the repo first, because `profile.sh` walks up from `$PWD`. A real
+  `MK_MERGE` in the environment overrides the file, as in the sibling skills.
+- Exit codes are the interface: 0 merged or already merged · 2 refused or needs approval ·
+  4 conflict (merge aborted, tree left clean).
+- Refuses when the base tree is dirty, when the feature branch's own worktree has uncommitted
+  changes (the worker is not finished), on detached HEAD, and when the branch is missing. The
+  base is whatever the repo checkout has checked out; it never switches branches.
+- Uses `--no-ff --no-gpg-sign` (unsigned, per the guardrails). It never pushes.
+
 ## scan-workspace.sh notes
 
 - Sources whichever profile applies before surveying, so `MK_SWEEP_LOG`,
@@ -163,6 +185,9 @@ These are the reasons the gotcha section reads the way it does — keep them:
 
 ```bash
 bash -n install.sh .agents/skills/mission-kickoff/scripts/*.sh
+# merge.sh, in a throwaway workspace: policy (default / profile / env / invalid), ask without and
+# with --approved, auto, already merged, conflict (rc 4, tree clean), dirty base, unfinished
+# worker worktree, --repo from outside the workspace, and that the remote stays untouched
 cd <workspace> && bash .../scripts/profile.sh --status     # expect source=workspace
 cd <workspace>/<some-repo> && bash .../scripts/scan-workspace.sh   # walks up to the marker
 cd /tmp && bash .../scripts/scan-workspace.sh              # expect exit 2, no guessing

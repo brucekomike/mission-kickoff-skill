@@ -4,7 +4,7 @@ Portable [Agent Skills](https://agentskills.io) package that gives an agent CLI
 (Qwen Code, Claude Code, OpenCode, Qoder, ...) a repeatable **bootstrap
 procedure** to run before starting a mission.
 
-Unlike most skills this one ships no API client. It is a disciplined five-step
+Unlike most skills this one ships no API client. It is a disciplined six-step
 checklist that stops an agent from guessing its way into work:
 
 1. **Check the documents** — read the docs of record, then *verify* their status
@@ -13,15 +13,16 @@ checklist that stops an agent from guessing its way into work:
    are dirty, which branch each is on, and what has unpushed commits.
 3. **Find current goals** — cross-reference goal files, todo lists and the task
    board to establish the single most important outcome and its blockers.
-4. **Assign tasks** — decompose into tasks, present a plan, write the approved plan
+ 4. **Assign tasks** — decompose into tasks, present a plan, write the approved plan
    into this session's orchestration task list, and dispatch a supervised worker
    per task **only after the owner approves**.
-5. **Recycle the workers** — when every task has settled, collect the results and
+5. **Merge finished branches** — follow `MK_MERGE`: ask before merging by default,
+   or automatically merge a verified, conflict-free feature branch when set to `auto`.
+ 6. **Recycle the workers** — when every task has settled, collect the results and
    close the worker instances, which otherwise keep their terminals open.
 
-Steps 1–3 are strictly read-only. Steps 4 and 5 are shared-state actions: dispatch
-is gated on explicit approval, and cleanup only touches terminals that step 4
-started.
+Steps 1–3 are strictly read-only. Steps 4–6 can change shared state: dispatch is gated
+on approval; merge follows `MK_MERGE`; cleanup only touches terminals step 4 started.
 
 ## Workspace-agnostic by design
 
@@ -42,6 +43,7 @@ MK_TODOS_DIR="<todos dir>"                        # step 3
 MK_TASK_BOARD_CMD="<complete runnable command>"   # step 3, optional
 MK_INVENTORY_CMD="<live host/container survey>"   # step 2, optional
 MK_ORCA="orca-ide"; MK_AGENT="qwen-code"          # step 4
+MK_MERGE="ask"                                    # step 5: ask | auto — merge finished worker branches
 ```
 
 ## Multiple workspaces
@@ -77,6 +79,29 @@ profile at all it asks you for the workspace root instead of guessing. Profiles 
 written mode `600` and may hold credentials under the shared convention; a workspace
 root is normally not a git worktree, so `.config/` sits above every repo. If a root
 *is* a repo, gitignore `.config/` — do not let a token reach a remote.
+
+## Merging finished branches: ask or auto
+
+`MK_MERGE` in the workspace profile decides what the coordinator does with a worker's
+finished feature branch once the worker has reported done:
+
+- `ask` (default) — show what the branch contains and ask before merging.
+- `auto` — merge a finished, conflict-free branch without asking.
+
+```bash
+bash scripts/merge.sh policy                                       # ask | auto, and its source
+bash scripts/merge.sh branch <feature> --repo <repo>               # auto: merges; ask: refuses
+bash scripts/merge.sh branch <feature> --repo <repo> --approved    # ask: after the user's yes
+```
+
+In either mode it stops and reports instead of merging when the base work tree is dirty, the
+worker's worktree still has uncommitted changes, or the merge conflicts (it aborts and leaves
+nothing behind). It merges with `--no-ff`, never pushes, never deletes the branch and never
+forces anything.
+
+**This is separate from pushing.** Whether a merged result is pushed is the push skill's own
+setting (`<workspace-root>/.config/.push.sh`). The two are configured independently, so all
+four combinations work: ask or auto to merge, ask or auto to push.
 
 ## Requires the shared loader
 

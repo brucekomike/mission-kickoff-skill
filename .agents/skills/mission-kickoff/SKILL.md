@@ -1,29 +1,29 @@
 ---
 name: mission-kickoff
 description: >-
-  Kick-start a mission with a five-step bootstrap: (1) check the docs of record,
-  (2) check workspace/git state, (3) find current goals and priorities,
-  (4) create the approved task list in this session and assign it to supervised
-  workers, (5) recycle those worker instances when the tasks are done. Use when
-  the user says "kick off a mission", "start a mission", "mission kickoff",
-  "bootstrap this work", "what should we work on next", or begins a multi-step
-  task and wants the current state and a task plan before doing anything.
+  Kick-start a mission with a six-step bootstrap: check docs, workspace state and goals;
+  plan and dispatch supervised workers; integrate their finished branches; then recycle
+  worker instances. Use when the user says "kick off a mission", "start a mission",
+  "mission kickoff", "bootstrap this work", "what should we work on next", or begins a
+  multi-step task and wants the current state and a task plan before doing anything.
 compatibility: >-
   Workspace-agnostic and multi-workspace: each workspace declares itself with a
   .config/.mission-kickoff.sh at its root, resolved from the current directory, so
-  nothing here is tied to one project (see Step 0). Needs git and bash; the
-  optional step-4 dispatch and step-5 cleanup need a worker CLI such as orca-ide,
-  and the optional board lookup in step 3 needs a task-board client such as the
-  deck skill. Read-only until the user approves the task plan.
+  nothing here is tied to one project (see Step 0). Needs git and bash; step-4 dispatch
+  and step-6 cleanup need a worker CLI such as orca-ide, step-5 merging uses git, and
+  the optional board lookup in step 3 needs a task-board client such as the deck skill.
+  Dispatch and merges are gated by user approval unless MK_MERGE="auto" explicitly
+  allows a verified, conflict-free worker branch to be merged.
 ---
 
 # Mission kickoff
 
 A repeatable bootstrap to run **before most missions**. Gather state, surface the
 current priority, then propose a task assignment, run it in this session's task
-list, and close the workers when it lands. Steps 1–3 are read-only; step 4 only
-launches workers **after the user approves the plan**, and step 5 only shuts down
-what step 4 started.
+list, integrate finished branches, and close the workers when the mission lands. Steps
+1–3 are read-only; step 4 launches workers **after the user approves the plan**, step 5
+merges finished branches according to MK_MERGE, and step 6 only shuts down workers this
+mission started.
 
 Resolve `<skill-dir>` from the path this `SKILL.md` was loaded from; do not assume
 the current working directory.
@@ -56,7 +56,8 @@ A profile may define: `MK_PROJECT_NAME`, `MK_DOCS_OF_RECORD` (array),
 `MK_TASK_BOARD_NAME`, `MK_TASK_BOARD_CMD`, `MK_INVENTORY_CMD`, `MK_SWEEP_LOG`,
 `MK_SWEEP_TAIL`, `MK_SCAN_DEPTH`, `MK_SCAN_EXCLUDE`, `MK_ORCA` (worker CLI, e.g. `orca-ide`),
 `MK_AGENT` (preferred worker agent), `MK_FORGE_PERSONAL_CMD`, `MK_FORGE_PRIVATE_CMD`
-(which CLI files a repo, per workspace — see step 4). Never hardcode `MK_WORKSPACE_ROOT` in a
+(which CLI files a repo, per workspace — see step 4), and `MK_MERGE` (`ask` | `auto`,
+whether finished worker branches are merged without asking — see step 5). Never hardcode `MK_WORKSPACE_ROOT` in a
 workspace profile — start the file with the one self-locating line from
 `config.sh.example`, which derives it from the file's own location. Setting it by
 hand is only for the global fallback, where there is no marker to derive from.
@@ -68,8 +69,8 @@ survey that misses repos reports "0 unpushed" about work it never looked at.
 **If there is no profile, do not invent paths.** Ask the user for the workspace
 root and where goals/todos live, or infer them from the repo layout and say what
 you assumed. Every unset variable below means "skip that source and say so", never
-"guess a plausible path". `$MK_ORCA` is written as `ORCA` in step 4; on Linux that
-is `orca-ide`, never bare `orca` outside an Orca-managed terminal.
+"guess a plausible path". `$MK_ORCA` is written as `ORCA` in steps 4 and 6; on Linux
+that is `orca-ide`, never bare `orca` outside an Orca-managed terminal.
 
 A workspace root is normally **not** a git worktree, so `.config/` sits above every
 repo in the tree and is committed nowhere. Profiles are written mode `600` and may
@@ -139,7 +140,7 @@ Decompose the mission into **independent** tasks. Present a short plan to the us
 launching anything**. Dispatch is a shared-state action.
 
 Below, `ORCA` means the worker CLI from the profile (`$MK_ORCA`, e.g. `orca-ide`);
-steps 4 and 5 are the only places this skill touches shared state.
+steps 4–6 are the only places this skill touches shared state.
 
 ### 4a — Create the task list in this (master) session first
 
@@ -265,12 +266,41 @@ host with the tool's own status call rather than assuming.
 or commits; push only to the repo's configured real origin — verify
 `git remote get-url origin` immediately before pushing, never a proxy-substituted
 remote; unsigned Conventional Commits with no co-author trailer; no commits to the
-protected branch, no merges, no merge request unless asked; no production writes or
+protected branch, no worker-side merges (the coordinator integrates finished branches at
+step 5 according to `MK_MERGE`), no merge request unless asked; no production writes or
 live-system logins without explicit owner approval in the brief; work only in the
 assigned worktree; capture real exit codes (`cmd >log 2>&1; echo EXIT=$?`) and verify
 against git/disk before claiming done — a piped log is not proof.
 
-## Step 5 — Recycle the dispatched instances when the tasks are done
+## Step 5 — Integrate finished branches
+
+When a worker has reported done (typed `worker_done`, outcome `succeeded`) and its branch is
+verified against git, integrate it. **Workers never merge; you do**, from the checkout that
+holds the base branch, through the bundled helper — never a hand-typed `git merge`:
+
+```bash
+bash <skill-dir>/scripts/merge.sh policy                                     # ask | auto, and its source
+bash <skill-dir>/scripts/merge.sh branch <feature> --repo <repo>             # auto: merges
+bash <skill-dir>/scripts/merge.sh branch <feature> --repo <repo> --approved  # ask: after the user's yes
+```
+
+| `MK_MERGE` | what you do |
+| --- | --- |
+| `ask` (default; also when unset or invalid) | Say what the branch contains (`git log --oneline <base>..<feature>`), **ask whether to merge it**, and do nothing until they answer. Only after a yes, re-run with `--approved`. |
+| `auto` | Run `merge.sh branch <feature> --repo <repo>` once the worker is done and verified; report the merge commit. No question. |
+
+In either mode the helper stops instead of merging when the base work tree is dirty, the
+worker's worktree still has uncommitted changes, or the merge conflicts (it aborts and leaves
+nothing behind; exit 4). **Report those to the user; do not resolve conflicts silently or force
+a merge.** It uses `--no-ff`, never pushes, never deletes the branch and never rewrites history.
+
+**Merging and pushing are two separate settings.** `MK_MERGE` is local to this skill and decides
+only the merge. Whether the merged result is then pushed belongs to the **push skill**
+(`<workspace-root>/.config/.push.sh`): afterwards run its `push.sh decide` from the repo and
+follow that verdict. Never infer a push from `MK_MERGE="auto"`, and never infer a merge from the
+push signal. If the push skill is not installed, do not push; say the merge is local only.
+
+## Step 6 — Recycle the dispatched instances when the tasks are done
 
 A finished worker **keeps its terminal open**, and the ledger says so separately
 from the plan: `worker-list` reports terminal state apart from task status, because
@@ -328,8 +358,9 @@ empty and no row with `liveness: live` — and report how many instances you clo
 End with a concise **kickoff brief**: docs state (verified), workspace state
 (dirty/unpushed highlights), the current goal/priority and its blockers, and the
 approved task assignment — the Run id, each task id with its status and expected
-outcome, and the worker handles. If nothing is actionable, say so and stop rather
-than inventing work.
+outcome, and the worker handles — plus the merge policy, branches merged or awaiting
+the user's yes, and the final task/worker cleanup status. If nothing is actionable, say
+so and stop rather than inventing work.
 
 When the mission closes, the brief also states the task list's final statuses and
 how many worker instances were released or stopped, with `worker-list` as the

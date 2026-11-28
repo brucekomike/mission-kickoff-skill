@@ -70,6 +70,16 @@ MK_TASK_BOARD_NAME="My Board"
 MK_ORCA="orca-ide"                 # worker CLI; on Linux never bare `orca`
 MK_AGENT="qwen-code"               # preferred worker agent (owner policy)
 
+# --- merging finished worker branches -------------------------------------
+# What the coordinator does with a worker's finished feature branch (step 5):
+#   ask  = ask the user before merging it (default; also used if unset or invalid)
+#   auto = merge a finished, conflict-free branch without asking
+# A conflict, a dirty work tree or an unfinished worker always stops and asks, in
+# either mode. This is NOT the push setting: merging is local, and whether the result
+# is pushed is decided by the push skill's own <root>/.config/.push.sh. Configure the
+# two independently. The environment variable MK_MERGE overrides this line.
+MK_MERGE="ask"
+
 # --- which forge and CLI file a new repo -----------------------------------
 # Optional. Set these if personal projects and testing/private work belong on
 # different forges, so a kickoff does not default to whatever is on $PATH.
