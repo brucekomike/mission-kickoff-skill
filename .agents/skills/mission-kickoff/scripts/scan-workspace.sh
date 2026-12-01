@@ -36,13 +36,27 @@ case "$root" in "~"/*) root="$HOME/${root#\~/}" ;; "~") root="$HOME" ;; esac
 printf '=== Workspace: %s ===\n' "$root"
 [ -n "$CFG" ] && [ -f "$CFG" ] && printf '=== profile: %s ===\n' "$CFG"
 printf '%-10s %-34s %-26s %6s %8s\n' CATEGORY REPO BRANCH DIRTY UNPUSHED
-tot=0; dirtytot=0; dirtyrepos=0; unptot=0; noremote=0; counted=""; skipped=0
+tot=0; dirtytot=0; dirtyrepos=0; unptot=0; noremote=0; counted=""; skipped=0; vskipped=0; vendored=""
 while IFS= read -r gitdir; do
   r=$(dirname "$gitdir"); rel=${r#"$root"/}
   # MK_SCAN_EXCLUDE: whitespace-separated path patterns relative to the root
   # ("nested-project vendor", or globs like "*/scratch"). Excluded repos
   # are COUNTED and reported, never silently dropped — a survey that quietly hides
   # repos turns "0 unpushed" into a claim about work it never looked at.
+  # Vendored third-party clones are not this workspace's work: they are someone else's
+  # repository nested under vendor/, so their dirt and unpushed commits are noise in a
+  # stewardship survey, and "push everything" must never try to push upstream code.
+  # Skipped, but COUNTED and NAMED like MK_SCAN_EXCLUDE — a survey that hides repos turns
+  # "0 unpushed" into a claim about work it never looked at. Override with
+  # MK_SCAN_VENDOR=0 to list them again.
+  if [ "${MK_SCAN_VENDOR:-1}" = "1" ]; then
+    case "$rel" in
+      */vendor/*|*/vendor|vendor/*|vendor)
+        vendored="${vendored}${r}
+"
+        vskipped=$((vskipped+1)); continue ;;
+    esac
+  fi
   if [ -n "${MK_SCAN_EXCLUDE:-}" ]; then
     skip=0
     for pat in $MK_SCAN_EXCLUDE; do
@@ -76,6 +90,10 @@ done < <(find "$root" -maxdepth "${MK_SCAN_DEPTH:-5}" -name .git \
 [ "$tot" -eq 0 ] && echo "   (no git repositories found under this root)"
 printf '=== %s repos | %s with local changes (%s files) | %s unpushed commits | %s without upstream ===\n' \
   "$tot" "$dirtyrepos" "$dirtytot" "$unptot" "$noremote"
+if [ "$vskipped" -gt 0 ]; then
+  printf '=== vendored (*/vendor/*): %s repos skipped, they are not this workspace work ===\n' "$vskipped"
+  printf '%s' "$vendored" | sed '/^$/d' | sed "s|^|   vendored: |"
+fi
 if [ "$skipped" -gt 0 ]; then
   printf '=== excluded by MK_SCAN_EXCLUDE=%s : %s repos NOT listed above (survey them from their own workspace root) ===\n' \
     "\"${MK_SCAN_EXCLUDE}\"" "$skipped"
