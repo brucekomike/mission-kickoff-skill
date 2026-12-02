@@ -135,6 +135,9 @@ Read-only: `git status --porcelain`, `git rev-list --count '@{u}..HEAD'`, `find`
 Categories are simply the first path component under the root, so they are whatever
 your workspace actually uses. Unborn-HEAD safe, and it reports `no-upstream`
 rather than `0` so "no tracking branch" is never mistaken for "in sync".
+Plain `find` does not descend symlinked directories: `vendor/` clones are excluded
+by design (`MK_SCAN_VENDOR`), and a repo reached through a symlink elsewhere is
+invisible to the survey — re-measure with `find -L` when coverage matters.
 
 ## Requirements
 

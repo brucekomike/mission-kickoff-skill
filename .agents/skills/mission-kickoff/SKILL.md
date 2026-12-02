@@ -111,6 +111,26 @@ tree that owns its own profile, and reporting nothing at all would make "0 unpus
 read as full coverage. Say which roots were excluded, and survey them from their own
 workspace if the mission needs their state.
 
+**Survey caveats — the table is a measurement, not the truth:**
+
+- The survey uses plain `find`, which never descends a symlinked directory, so a repo
+  reached through a symlink is invisible to it. The `vendor/` exclusion
+  (`MK_SCAN_VENDOR`) is deliberate — vendored clones and symlink-consolidated
+  checkouts are out of scope by design. Elsewhere, a falling repo count after a
+  symlink consolidation is silent loss: re-measure with `find -L` and reconcile
+  against the totals line before trusting coverage.
+- Repo paths may contain spaces, and the table is whitespace-separated — a
+  field-based post-filter (`awk` on columns) garbles or silently drops those rows.
+  Reconcile any filtered view against the script's own summary line, or skip the
+  table and measure directly with a `git -C` loop.
+- `unpushed` counts against the **local** remote-tracking ref. A stale ref hides a
+  remote that moved since the last fetch, so push state cannot be answered from
+  `git status` alone — fetch before quoting it.
+- Another session may commit to the same checkout while you inspect it: re-measure
+  git state immediately before quoting it. And when inventorying a worktree you
+  have yourself edited, account for your own changes instead of reporting them as
+  pre-existing findings.
+
 Only if the mission needs **live fleet state**, run the inventory tool
 (`MK_INVENTORY_CMD`). Such a tool usually SSHes to hosts — keep concurrency low
 (≤8) and never let it write.
