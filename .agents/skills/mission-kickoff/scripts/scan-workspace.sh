@@ -36,9 +36,25 @@ case "$root" in "~"/*) root="$HOME/${root#\~/}" ;; "~") root="$HOME" ;; esac
 printf '=== Workspace: %s ===\n' "$root"
 [ -n "$CFG" ] && [ -f "$CFG" ] && printf '=== profile: %s ===\n' "$CFG"
 printf '%-10s %-34s %-26s %6s %8s\n' CATEGORY REPO BRANCH DIRTY UNPUSHED
-tot=0; dirtytot=0; dirtyrepos=0; unptot=0; noremote=0; counted=""; skipped=0; vskipped=0; vendored=""; hskipped=0; hidden=""
+tot=0; dirtytot=0; dirtyrepos=0; unptot=0; noremote=0; counted=""; skipped=0; vskipped=0; vendored=""; hskipped=0; hidden=""; nskipped=0; noscanned=""
 while IFS= read -r gitdir; do
   r=$(dirname "$gitdir"); rel=${r#"$root"/}
+  # .noscan flag: a directory carrying this dot-file is excluded subtree-wide,
+  # including a repo in the flagged directory itself. Counted and NAMED like every
+  # other skip. Override with MK_SCAN_NOSCAN=0 to list them again.
+  if [ "${MK_SCAN_NOSCAN:-1}" = "1" ]; then
+    noscan_hit=""; d="$r"
+    while :; do
+      if [ -e "$d/.noscan" ]; then noscan_hit="$d"; break; fi
+      [ "$d" = "$root" ] && break
+      d=$(dirname "$d")
+    done
+    if [ -n "$noscan_hit" ]; then
+      noscanned="${noscanned}${r} (flag: ${noscan_hit#"$root"/})
+"
+      nskipped=$((nskipped+1)); continue
+    fi
+  fi
   # MK_SCAN_EXCLUDE: whitespace-separated path patterns relative to the root
   # ("nested-project vendor", or globs like "*/scratch"). Excluded repos
   # are COUNTED and reported, never silently dropped — a survey that quietly hides
@@ -110,6 +126,10 @@ fi
 if [ "$vskipped" -gt 0 ]; then
   printf '=== vendored (*/vendor/*): %s repos skipped, they are not this workspace work ===\n' "$vskipped"
   printf '%s' "$vendored" | sed '/^$/d' | sed "s|^|   vendored: |"
+fi
+if [ "$nskipped" -gt 0 ]; then
+  printf '=== .noscan flag: %s repos skipped, set MK_SCAN_NOSCAN=0 to include them ===\n' "$nskipped"
+  printf '%s' "$noscanned" | sed '/^$/d' | sed "s|^|   noscan: |"
 fi
 if [ "$skipped" -gt 0 ]; then
   printf '=== excluded by MK_SCAN_EXCLUDE=%s : %s repos NOT listed above (survey them from their own workspace root) ===\n' \

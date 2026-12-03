@@ -113,6 +113,10 @@ workspace if the mission needs their state.
 
 **Survey caveats — the table is a measurement, not the truth:**
 
+- A directory containing a **`.noscan`** dot-file is excluded subtree-wide, counted and
+  named in the summary (`MK_SCAN_NOSCAN=0` lists them again). The same flag is honored by
+  workspace-clean and workspace-qa. Use it for trees that are deliberately out of survey
+  scope; it is not a way to hide work — the skip is always reported.
 - The survey uses plain `find`, which never descends a symlinked directory, so a repo
   reached through a symlink is invisible to it. The `vendor/` exclusion
   (`MK_SCAN_VENDOR`) is deliberate — vendored clones and symlink-consolidated
