@@ -302,15 +302,15 @@ against git/disk before claiming done — a piped log is not proof.
 
 When a worker has reported done (typed `worker_done`, outcome `succeeded`) and its branch is
 verified against git, integrate it. **Workers never merge; you do**, from the checkout that
-holds the base branch, through the bundled helper — never a hand-typed `git merge`:
+holds the base branch, through the **`git-policy`** skill's `merge.sh` helper — never a hand-typed `git merge`:
 
 ```bash
-bash <skill-dir>/scripts/merge.sh policy                                     # ask | auto, and its source
-bash <skill-dir>/scripts/merge.sh branch <feature> --repo <repo>             # auto: merges
-bash <skill-dir>/scripts/merge.sh branch <feature> --repo <repo> --approved  # ask: after the user's yes
+bash ~/.agents/skills/git-policy/scripts/merge.sh policy --repo <repo>                     # ask | auto, and its source
+bash ~/.agents/skills/git-policy/scripts/merge.sh branch <feature> --repo <repo>             # auto: merges
+bash ~/.agents/skills/git-policy/scripts/merge.sh branch <feature> --repo <repo> --approved  # ask: after the user's yes
 ```
 
-| `MK_MERGE` | what you do |
+| `MERGE_MODE` (or legacy `MK_MERGE`) | what you do |
 | --- | --- |
 | `ask` (default; also when unset or invalid) | Say what the branch contains (`git log --oneline <base>..<feature>`), **ask whether to merge it**, and do nothing until they answer. Only after a yes, re-run with `--approved`. |
 | `auto` | Run `merge.sh branch <feature> --repo <repo>` once the worker is done and verified; report the merge commit. No question. |
@@ -320,14 +320,13 @@ worker's worktree still has uncommitted changes, or the merge conflicts (it abor
 nothing behind; exit 4). **Report those to the user; do not resolve conflicts silently or force
 a merge.** It uses `--no-ff`, never pushes, never deletes the branch and never rewrites history.
 
-**Merging and pushing are two separate settings.** `MK_MERGE` is local to this skill and decides
-only the merge. **Every push decision in this skill — after a merge or any other push proposed
-during integration — belongs to the push skill** (`<workspace-root>/.config/.push.sh`): run its
-`push.sh decide` from the repo and follow that verdict (ASK → ask the owner; NONE/SKIP/BLOCK →
-do not push, report the reason). Never infer a push from `MK_MERGE="auto"`, and never infer a
-merge from the push signal. If the push skill is not installed, do not push; say the merge is
-local only. The push skill's AGENTS.md notice states the same mechanism for sessions that never
-activate either skill.
+**Merging and pushing are two separate settings.** `MERGE_MODE` decides only the merge.
+**Every push decision in this skill — after a merge or any other push proposed during integration —
+is governed by `PUSH_MODE` in `git-policy`** (`<workspace-root>/.config/.git-policy.sh`): run
+`policy.sh decide push` from the repo and follow that verdict (ASK → ask the owner; NONE/SKIP/BLOCK →
+do not push, report the reason). Never infer a push from `MERGE_MODE="auto"` (`MK_MERGE="auto"`),
+and never infer a merge from `PUSH_MODE`. If `git-policy` is not installed, do not push; say the merge is
+local only.
 
 ## Step 6 — Recycle the dispatched instances when the tasks are done
 
