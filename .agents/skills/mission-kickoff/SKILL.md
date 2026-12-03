@@ -129,7 +129,9 @@ workspace if the mission needs their state.
   table and measure directly with a `git -C` loop.
 - `unpushed` counts against the **local** remote-tracking ref. A stale ref hides a
   remote that moved since the last fetch, so push state cannot be answered from
-  `git status` alone — fetch before quoting it.
+  `git status` alone — fetch before quoting it. The survey count is an inventory, not a
+  push decision: when proposing any push, get the verdict from the push skill's
+  `push.sh decide` in that repo.
 - Another session may commit to the same checkout while you inspect it: re-measure
   git state immediately before quoting it. And when inventorying a worktree you
   have yourself edited, account for your own changes instead of reporting them as
@@ -319,10 +321,13 @@ nothing behind; exit 4). **Report those to the user; do not resolve conflicts si
 a merge.** It uses `--no-ff`, never pushes, never deletes the branch and never rewrites history.
 
 **Merging and pushing are two separate settings.** `MK_MERGE` is local to this skill and decides
-only the merge. Whether the merged result is then pushed belongs to the **push skill**
-(`<workspace-root>/.config/.push.sh`): afterwards run its `push.sh decide` from the repo and
-follow that verdict. Never infer a push from `MK_MERGE="auto"`, and never infer a merge from the
-push signal. If the push skill is not installed, do not push; say the merge is local only.
+only the merge. **Every push decision in this skill — after a merge or any other push proposed
+during integration — belongs to the push skill** (`<workspace-root>/.config/.push.sh`): run its
+`push.sh decide` from the repo and follow that verdict (ASK → ask the owner; NONE/SKIP/BLOCK →
+do not push, report the reason). Never infer a push from `MK_MERGE="auto"`, and never infer a
+merge from the push signal. If the push skill is not installed, do not push; say the merge is
+local only. The push skill's AGENTS.md notice states the same mechanism for sessions that never
+activate either skill.
 
 ## Step 6 — Recycle the dispatched instances when the tasks are done
 
